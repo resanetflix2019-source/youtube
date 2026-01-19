@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Video Learning App - Master Your Learning</title>
+  <meta name="description" content="Organize, transcribe, and study your favorite educational videos">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="container">
+    <!-- Header -->
+    <header class="header">
+      <h1>🎓 Video Learning Hub</h1>
+      <p>Organize, transcribe, and master your learning journey</p>
+    </header>
+
+    <!-- Search Bar -->
+    <div class="search-container">
+      <span class="search-icon">🔍</span>
+      <input 
+        type="text" 
+        class="search-input" 
+        id="searchInput" 
+        placeholder="Search videos, transcripts, notes, and tags..."
+      >
+    </div>
+
+    <!-- Add Video Section -->
+    <div class="glass-card glass-card-lg mb-md">
+      <h2>➕ Add New Video</h2>
+      <form id="addVideoForm">
+        <div class="form-group">
+          <label class="label">YouTube URL or Video ID</label>
+          <input 
+            type="text" 
+            class="input" 
+            id="videoUrl" 
+            placeholder="https://www.youtube.com/watch?v=..." 
+            required
+          >
+        </div>
+        <div class="form-group">
+          <label class="label">Title (optional - auto-filled from YouTube)</label>
+          <input 
+            type="text" 
+            class="input" 
+            id="videoTitle" 
+            placeholder="Video title..."
+          >
+        </div>
+        <div class="form-group">
+          <label class="label">Tags (comma-separated)</label>
+          <input 
+            type="text" 
+            class="input" 
+            id="videoTags" 
+            placeholder="programming, tutorial, web development"
+          >
+        </div>
+        <button type="submit" class="btn btn-primary">
+          ✨ Add Video
+        </button>
+      </form>
+    </div>
+
+    <!-- Search Results (hidden by default) -->
+    <div id="searchResults" class="hidden"></div>
+
+    <!-- Video List -->
+    <div id="videoList">
+      <div class="empty-state">
+        <div class="empty-state-icon">📹</div>
+        <p class="empty-state-text">No videos yet. Add your first video above!</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Scripts -->
+  <script type="module">
+    import { storage } from './js/storage.js';
+    import { parseYouTubeURL, getYouTubeThumbnail, truncateText, debounce } from './js/utils.js';
+    import { search, renderSearchResults, attachSearchResultHandlers, navigateToVideo, addSearchResultStyles } from './js/search.js';
+
+    // Add search result styles
+    addSearchResultStyles();
+
+    // Initialize app
+    async function init() {
+      await renderVideoList();
+      setupEventListeners();
+    }
+
+    // Render video list
+    async function renderVideoList() {
+      const videos = await storage.getAllVideos();
+      const container = document.getElementById('videoList');
+
+      if (videos.length === 0) {
+        container.innerHTML = `
+          <div class="empty-state">
+            <div class="empty-state-icon">📹</div>
+            <p class="empty-state-text">No videos yet. Add your first video above!</p>
+          </div>
+        `;
+        return;
+      }
+
+      const grid = document.createElement('div');
+      grid.className = 'video-grid';
+
+      videos.forEach((video, index) => {
+        const card = createVideoCard(video, index);
+        grid.appendChild(card);
+      });
+
+      container.innerHTML = '';
+      container.appendChild(grid);
+    }
+
+    // Create video card
+    function createVideoCard(video, index) {
+      const card = document.createElement('div');
+      card.className = 'video-card';
+      card.style.setProperty('--index', index);
+
+      const thumbnail = getYouTubeThumbnail(video.videoId);
+      const hasTranscript = video.transcriptSource !== 'none';
+      const noteCount = video.notes ? video.notes.length : 0;
+
+      card.innerHTML = `
+        <img src="${thumbnail}" alt="${video.title}" class="video-thumbnail" loading="lazy">
+        <div class="video-content">
+          <h3 class="video-title">${video.title}</h3>
+          <div class="video-meta">
+            <span>📝 ${noteCount} notes</span>
+            ${hasTranscript ? '<span>📄 Transcript</span>' : ''}
+          </div>
+          ${video.tags && video.tags.length > 0 ? `
+            <div class="video-tags">
+              ${video.tags.map(tag => `<span class="tag">${tag}</span>`).join('')}
+            </div>
+          ` : ''}
+          <div class="video-actions">
+            <button class="btn btn-primary btn-small" onclick="window.location.href='video.html?id=${video.id}'">
+              ▶️ Watch
+            </button>
+            <button class="btn btn-danger btn-small delete-btn" data-id="${video.id}">
+              🗑️ Delete
+            </button>
+          </div>
+        </div>
+      `;
+
+      // Delete button handler
+      card.querySelector('.delete-btn').addEventListener('click', async (e) => {
+        e.stopPropagation();
+        if (confirm('Delete this video? This will also delete all notes and flashcards.')) {
+          await storage.deleteVideo(video.id);
+          await renderVideoList();
+        }
+      });
+
+      return card;
+    }
+
+    // Setup event listeners
+    function setupEventListeners() {
+      // Add video form
+      document.getElementById('addVideoForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+
+        const url = document.getElementById('videoUrl').value.trim();
+        const title = document.getElementById('videoTitle').value.trim();
+        const tagsInput = document.getElementById('videoTags').value.trim();
+
+        const videoId = parseYouTubeURL(url);
+
+        if (!videoId) {
+          alert('Invalid YouTube URL or Video ID');
+          return;
+        }
+
+        const tags = tagsInput ? tagsInput.split(',').map(t => t.trim()).filter(t => t) : [];
+
+        await storage.addVideo({
+          videoId,
+          url: `https://www.youtube.com/watch?v=${videoId}`,
+          title: title || 'Untitled Video',
+          tags
+        });
+
+        // Clear form
+        e.target.reset();
+
+        // Refresh list
+        await renderVideoList();
+
+        // Show success message
+        alert('Video added successfully! 🎉');
+      });
+
+      // Search
+      const searchInput = document.getElementById('searchInput');
+      const debouncedSearch = debounce(handleSearch, 300);
+      
+      searchInput.addEventListener('input', (e) => {
+        debouncedSearch(e.target.value);
+      });
+    }
+
+    // Handle search
+    async function handleSearch(query) {
+      const resultsContainer = document.getElementById('searchResults');
+      const videoList = document.getElementById('videoList');
+
+      if (!query || query.trim() === '') {
+        resultsContainer.classList.add('hidden');
+        videoList.classList.remove('hidden');
+        return;
+      }
+
+      const results = await search(query);
+      
+      resultsContainer.innerHTML = renderSearchResults(results, query);
+      attachSearchResultHandlers(resultsContainer, navigateToVideo);
+      
+      resultsContainer.classList.remove('hidden');
+      videoList.classList.add('hidden');
+    }
+
+    // Initialize
+    init();
+  </script>
+</body>
+</html>

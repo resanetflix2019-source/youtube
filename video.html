@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Video Player - Learning Hub</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+
+<body>
+    <div class="container">
+        <!-- Back Button -->
+        <div class="mb-md">
+            <a href="index.html" class="btn btn-secondary">
+                ← Back to Videos
+            </a>
+        </div>
+
+        <!-- Video Info -->
+        <div class="glass-card glass-card-lg mb-md">
+            <h1 id="videoTitle">Loading...</h1>
+            <div id="videoMeta" class="video-meta"></div>
+            <div id="videoTags" class="video-tags mt-sm"></div>
+
+            <div class="mt-md flex gap-sm">
+                <button id="downloadBtn" class="btn btn-secondary">
+                    📥 Download
+                </button>
+                <button id="studyModeToggle" class="btn btn-secondary">
+                    📚 Study Mode: OFF
+                </button>
+            </div>
+        </div>
+
+        <!-- Tabs -->
+        <div class="tabs">
+            <div class="tab-list">
+                <button class="tab-button active" data-tab="player">▶️ Player</button>
+                <button class="tab-button" data-tab="notes">📝 Notes</button>
+                <button class="tab-button" data-tab="transcript">📄 Transcript</button>
+                <button class="tab-button" data-tab="study">📚 Study</button>
+            </div>
+
+            <!-- Tab Contents -->
+
+            <!-- Player Tab -->
+            <div class="tab-content active" id="player-tab">
+                <div class="glass-card glass-card-lg">
+                    <div id="player"
+                        style="width: 100%; aspect-ratio: 16/9; background: #000; border-radius: var(--border-radius);">
+                    </div>
+                </div>
+            </div>
+
+            <!-- Notes Tab -->
+            <div class="tab-content" id="notes-tab">
+                <div class="glass-card glass-card-lg">
+                    <h2>📝 Notes</h2>
+
+                    <div class="form-group">
+                        <textarea class="textarea" id="newNoteText" placeholder="Write your note here..."
+                            rows="3"></textarea>
+                    </div>
+                    <button class="btn btn-primary" id="addNoteBtn">
+                        ➕ Add Note
+                    </button>
+
+                    <div id="notesList" class="mt-md">
+                        <div class="empty-state">
+                            <p class="empty-state-text">No notes yet</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Transcript Tab -->
+            <div class="tab-content" id="transcript-tab">
+                <div class="glass-card glass-card-lg">
+                    <h2>📄 Transcript</h2>
+
+                    <div id="transcriptStatus" class="mb-md"></div>
+
+                    <div id="transcriptContent">
+                        <div class="empty-state">
+                            <p class="empty-state-text">Loading transcript...</p>
+                        </div>
+                    </div>
+
+                    <!-- Manual Transcript Input -->
+                    <div id="manualTranscriptSection" class="hidden mt-md">
+                        <h3>Paste Manual Transcript</h3>
+                        <p class="text-muted mb-sm">
+                            Format: Each line as "12:34 Text here" or just "Text here"
+                        </p>
+                        <textarea class="textarea" id="manualTranscriptInput"
+                            placeholder="0:00 Introduction&#10;0:15 First topic..." rows="8"></textarea>
+                        <div class="flex gap-sm mt-sm">
+                            <button class="btn btn-primary" id="saveTranscriptBtn">
+                                💾 Save Transcript
+                            </button>
+                            <button class="btn btn-secondary" id="cancelTranscriptBtn">
+                                Cancel
+                            </button>
+                        </div>
+                    </div>
+
+                    <div id="transcriptActions" class="mt-md"></div>
+                </div>
+
+                <div id="studyModeHint" class="study-mode-hint hidden">
+                    <strong>Study Mode Active!</strong> Select any text to:
+                    <ul style="margin-top: 0.5rem; margin-left: 1.5rem;">
+                        <li>Press <strong>S</strong> to save as flashcard</li>
+                        <li>Press <strong>N</strong> to add to notes</li>
+                    </ul>
+                </div>
+            </div>
+
+            <!-- Study Tab (Flashcards) -->
+            <div class="tab-content" id="study-tab">
+                <div class="glass-card glass-card-lg">
+                    <h2>📚 Flashcards</h2>
+                    <p class="text-muted mb-md">Review your saved sentences and vocabulary</p>
+
+                    <div id="flashcardsList">
+                        <div class="empty-state">
+                            <p class="empty-state-text">Loading flashcards...</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Scripts -->
+    <script type="module">
+        import { storage } from './js/storage.js';
+        import { formatTimestamp, parseTimestamp } from './js/utils.js';
+        import { createPlayer, seekTo, getCurrentTime } from './js/youtube-api.js';
+        import {
+            renderTranscript,
+            attachTranscriptClickHandlers,
+            parseManualTranscript,
+            saveTranscript,
+            validateTranscript
+        } from './js/transcript.js';
+        import {
+            initStudyMode,
+            toggleStudyMode,
+            cleanupStudyMode,
+            addStudyModeStyles
+        } from './js/study-mode.js';
+        import {
+            renderFlashcards,
+            attachFlashcardHandlers,
+            showEditModal,
+            addFlashcardStyles
+        } from './js/flashcards.js';
+        import { showDownloadModal, addDownloaderStyles } from './js/downloader.js';
+
+        // Add styles
+        addStudyModeStyles();
+        addFlashcardStyles();
+        addDownloaderStyles();
+
+        let currentVideo = null;
+        let player = null;
+        let videoId = null;
+
+        // Get video ID from URL
+        const urlParams = new URLSearchParams(window.location.search);
+        videoId = urlParams.get('id');
+        const startTime = urlParams.get('t');
+
+        if (!videoId) {
+            alert('No video ID provided');
+            window.location.href = 'index.html';
+        }
+
+        // Initialize
+        async function init() {
+            currentVideo = await storage.getVideoById(videoId);
+
+            if (!currentVideo) {
+                alert('Video not found');
+                window.location.href = 'index.html';
+                return;
+            }
+
+            renderVideoInfo();
+            await initPlayer();
+            initStudyMode(videoId, player);
+            setupTabs();
+            setupEventListeners();
+            await loadNotes();
+            await loadTranscript();
+            await loadFlashcards();
+
+            // Jump to timestamp if provided
+            if (startTime && player) {
+                const seconds = parseTimestamp(startTime);
+                setTimeout(() => seekTo(player, seconds), 1000);
+            }
+        }
+
+        // Render video info
+        function renderVideoInfo() {
+            document.getElementById('videoTitle').textContent = currentVideo.title;
+
+            const noteCount = currentVideo.notes?.length || 0;
+            const hasTranscript = currentVideo.transcriptSource !== 'none';
+
+            document.getElementById('videoMeta').innerHTML = `
+        <span>📝 ${noteCount} notes</span>
+        ${hasTranscript ? '<span>📄 Transcript available</span>' : ''}
+      `;
+
+            if (currentVideo.tags && currentVideo.tags.length > 0) {
+                document.getElementById('videoTags').innerHTML = currentVideo.tags
+                    .map(tag => `<span class="tag">${tag}</span>`)
+                    .join('');
+            }
+        }
+
+        // Initialize YouTube player
+        async function initPlayer() {
+            try {
+                player = await createPlayer('player', currentVideo.videoId, {
+                    width: '100%',
+                    height: '100%'
+                });
+            } catch (error) {
+                console.error('Error loading player:', error);
+                document.getElementById('player').innerHTML = `
+          <div style="display: flex; align-items: center; justify-content: center; height: 100%; color: white;">
+            ❌ Error loading video player
+          </div>
+        `;
+            }
+        }
+
+        // Setup tab navigation
+        function setupTabs() {
+            const tabButtons = document.querySelectorAll('.tab-button');
+            const tabContents = document.querySelectorAll('.tab-content');
+
+            tabButtons.forEach(button => {
+                button.addEventListener('click', () => {
+                    const tabName = button.dataset.tab;
+
+                    // Remove active class from all
+                    tabButtons.forEach(btn => btn.classList.remove('active'));
+                    tabContents.forEach(content => content.classList.remove('active'));
+
+                    // Add active class to current
+                    button.classList.add('active');
+                    document.getElementById(`${tabName}-tab`).classList.add('active');
+                });
+            });
+        }
+
+        // Setup event listeners
+        function setupEventListeners() {
+            // Download button
+            document.getElementById('downloadBtn').addEventListener('click', () => {
+                showDownloadModal(currentVideo.url);
+            });
+
+            // Study mode toggle
+            document.getElementById('studyModeToggle').addEventListener('click', () => {
+                const isActive = document.getElementById('studyModeToggle').classList.contains('active');
+                toggleStudyMode(!isActive);
+            });
+
+            // Add note button
+            document.getElementById('addNoteBtn').addEventListener('click', async () => {
+                const text = document.getElementById('newNoteText').value.trim();
+                if (text) {
+                    const currentTime = player ? getCurrentTime(player) : null;
+                    await storage.addNote(videoId, text, currentTime);
+                    document.getElementById('newNoteText').value = '';
+                    await loadNotes();
+                }
+            });
+
+            // Manual transcript buttons
+            document.getElementById('saveTranscriptBtn')?.addEventListener('click', async () => {
+                const text = document.getElementById('manualTranscriptInput').value;
+                const validation = validateTranscript(text);
+
+                if (!validation.valid) {
+                    alert(validation.error);
+                    return;
+                }
+
+                await saveTranscript(videoId, text, 'manual');
+                currentVideo = await storage.getVideoById(videoId);
+                await loadTranscript();
+                document.getElementById('manualTranscriptSection').classList.add('hidden');
+            });
+
+            document.getElementById('cancelTranscriptBtn')?.addEventListener('click', () => {
+                document.getElementById('manualTranscriptSection').classList.add('hidden');
+            });
+
+            // Listen for note/flashcard additions from study mode
+            document.addEventListener('noteAdded', loadNotes);
+            document.addEventListener('flashcardAdded', loadFlashcards);
+        }
+
+        // Load notes
+        async function loadNotes() {
+            currentVideo = await storage.getVideoById(videoId);
+            const notes = currentVideo.notes || [];
+            const container = document.getElementById('notesList');
+
+            if (notes.length === 0) {
+                container.innerHTML = '<div class="empty-state"><p class="empty-state-text">No notes yet</p></div>';
+                return;
+            }
+
+            container.innerHTML = notes.map((note, index) => `
+        <div class="glass-card mb-sm" style="animation-delay: ${index * 0.05}s">
+          <div class="flex" style="justify-content: space-between; align-items: flex-start;">
+            <div style="flex: 1;">
+              <p>${note.text}</p>
+              ${note.timestamp ? `
+                <span class="timestamp-badge" style="cursor: pointer;" onclick="seekToTime(${parseTimestamp(note.timestamp)})">
+                  ⏱️ ${note.timestamp}
+                </span>
+              ` : ''}
+            </div>
+            <button class="btn btn-danger btn-small" onclick="deleteNote('${note.id}')">
+              🗑️
+            </button>
+          </div>
+        </div>
+      `).join('');
+        }
+
+        // Delete note
+        window.deleteNote = async function (noteId) {
+            if (confirm('Delete this note?')) {
+                await storage.deleteNote(videoId, noteId);
+                await loadNotes();
+            }
+        };
+
+        // Seek to time
+        window.seekToTime = function (seconds) {
+            if (player) {
+                seekTo(player, seconds);
+                // Switch to player tab
+                document.querySelector('[data-tab="player"]').click();
+            }
+        };
+
+        // Load transcript
+        async function loadTranscript() {
+            const container = document.getElementById('transcriptContent');
+            const statusDiv = document.getElementById('transcriptStatus');
+            const actionsDiv = document.getElementById('transcriptActions');
+
+            if (currentVideo.transcriptSource === 'none' || !currentVideo.transcriptText) {
+                statusDiv.innerHTML = `
+          <div class="glass-card" style="background: rgba(236, 72, 153, 0.1); border-color: rgba(236, 72, 153, 0.3);">
+            <p>📄 No transcript available for this video.</p>
+            <p class="text-muted">You can paste a manual transcript below.</p>
+          </div>
+        `;
+
+                container.innerHTML = '';
+
+                actionsDiv.innerHTML = `
+          <button class="btn btn-primary" id="showManualInputBtn">
+            ✏️ Add Manual Transcript
+          </button>
+        `;
+
+                document.getElementById('showManualInputBtn').addEventListener('click', () => {
+                    document.getElementById('manualTranscriptSection').classList.remove('hidden');
+                });
+
+                return;
+            }
+
+            // Display transcript
+            statusDiv.innerHTML = `
+        <div class="glass-card" style="background: rgba(16, 185, 129, 0.1); border-color: rgba(16, 185, 129, 0.3);">
+          <p>✅ Transcript loaded (Source: ${currentVideo.transcriptSource})</p>
+        </div>
+      `;
+
+            const transcriptHTML = renderTranscript(currentVideo.transcriptText);
+            container.innerHTML = transcriptHTML;
+
+            // Attach click handlers
+            const transcriptViewer = document.getElementById('transcriptViewer');
+            if (transcriptViewer) {
+                attachTranscriptClickHandlers(transcriptViewer, (seconds) => {
+                    if (player) {
+                        seekTo(player, seconds);
+                        // Switch to player tab
+                        document.querySelector('[data-tab="player"]').click();
+                    }
+                });
+            }
+
+            actionsDiv.innerHTML = `
+        <button class="btn btn-secondary" id="editTranscriptBtn">
+          ✏️ Edit Transcript
+        </button>
+      `;
+
+            document.getElementById('editTranscriptBtn').addEventListener('click', () => {
+                document.getElementById('manualTranscriptInput').value = currentVideo.transcriptText;
+                document.getElementById('manualTranscriptSection').classList.remove('hidden');
+            });
+        }
+
+        // Load flashcards
+        async function loadFlashcards() {
+            const container = document.getElementById('flashcardsList');
+
+            const html = await renderFlashcards(
+                videoId,
+                (seconds) => {
+                    seekTo(player, seconds);
+                    document.querySelector('[data-tab="player"]').click();
+                },
+                () => loadFlashcards(),
+                (id) => showEditModal(id, loadFlashcards)
+            );
+
+            container.innerHTML = html;
+            attachFlashcardHandlers(container,
+                (seconds) => {
+                    seekTo(player, seconds);
+                    document.querySelector('[data-tab="player"]').click();
+                },
+                () => loadFlashcards(),
+                (id) => showEditModal(id, loadFlashcards)
+            );
+        }
+
+        // Initialize app
+        init();
+
+        // Cleanup on page unload
+        window.addEventListener('beforeunload', () => {
+            cleanupStudyMode();
+        });
+    </script>
+</body>
+
+</html>
